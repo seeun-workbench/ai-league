@@ -980,8 +980,8 @@ def nav_html(day, snapshot):
 
 
 # 사이트 아이콘(파비콘). 파일을 따로 두면 날짜별 페이지(docs/days/)에서 경로가 달라져서 페이지 안에 넣어요.
-# 짙은 바탕에 빨강, 파랑 캔들 네 개가 오르내려요. 홈 화면 아이콘 PNG(docs/icon-*.png)도 같은 그림이에요.
-FAVICON_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1B19'/><g stroke-linecap='round' stroke-width='14'><line x1='136' y1='196' x2='136' y2='324' stroke='#F0544A'/><rect x='110' y='220' width='52' height='80' rx='11' fill='#F0544A'/><line x1='216' y1='244' x2='216' y2='364' stroke='#6E98E8'/><rect x='190' y='268' width='52' height='68' rx='11' fill='#6E98E8'/><line x1='296' y1='148' x2='296' y2='300' stroke='#F0544A'/><rect x='270' y='176' width='52' height='100' rx='11' fill='#F0544A'/><line x1='376' y1='190' x2='376' y2='292' stroke='#6E98E8'/><rect x='350' y='210' width='52' height='56' rx='11' fill='#6E98E8'/></g></svg>"
+# 짙은 바탕에 빨강, 파랑 캔들 네 개가 살짝 불규칙하게 오르내려요. 홈 화면 아이콘 PNG(docs/icon-*.png)도 같은 그림이에요.
+FAVICON_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1B19'/><g stroke-linecap='round' stroke-width='14'><line x1='136' y1='216' x2='136' y2='318' stroke='#F0544A'/><rect x='110' y='238' width='52' height='52' rx='11' fill='#F0544A'/><line x1='216' y1='150' x2='216' y2='278' stroke='#F0544A'/><rect x='190' y='186' width='52' height='76' rx='11' fill='#F0544A'/><line x1='296' y1='202' x2='296' y2='354' stroke='#6E98E8'/><rect x='270' y='214' width='52' height='104' rx='11' fill='#6E98E8'/><line x1='376' y1='230' x2='376' y2='340' stroke='#F0544A'/><rect x='350' y='254' width='52' height='48' rx='11' fill='#F0544A'/></g></svg>"
 FAVICON_TAG = ('<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
                + FAVICON_SVG.replace("#", "%23").replace("<", "%3C").replace(">", "%3E") + '">')
 
