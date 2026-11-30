@@ -980,12 +980,8 @@ def nav_html(day, snapshot):
 
 
 # 사이트 아이콘(파비콘). 파일을 따로 두면 날짜별 페이지(docs/days/)에서 경로가 달라져서 페이지 안에 넣어요.
-# 짙은 바탕에 오르내리다 올라가는 수익률 선, 끝에 점 하나. 라이트, 다크 탭 모두에서 보이게 바탕을 칠했어요.
-FAVICON_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
-               "<rect width='32' height='32' rx='7' fill='#23221F'/>"
-               "<path d='M6 22.5 12 16l4.5 3.5L25 9' fill='none' stroke='#F07C70' stroke-width='3.2' "
-               "stroke-linecap='round' stroke-linejoin='round'/>"
-               "<circle cx='25' cy='9' r='2.6' fill='#F7F6F2'/></svg>")
+# 짙은 바탕에 캔들 세 개(파랑 하나, 빨강 둘)가 계단처럼 올라가요. 홈 화면 아이콘 PNG(docs/icon-*.png)도 같은 그림이에요.
+FAVICON_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#1C1B19'/><g stroke-linecap='round' stroke-width='14'><line x1='160' y1='262' x2='160' y2='382' stroke='#6E98E8'/><rect x='128' y='282' width='64' height='76' rx='12' fill='#6E98E8'/><line x1='256' y1='190' x2='256' y2='340' stroke='#F0544A'/><rect x='224' y='214' width='64' height='100' rx='12' fill='#F0544A'/><line x1='352' y1='122' x2='352' y2='316' stroke='#F0544A'/><rect x='320' y='146' width='64' height='146' rx='12' fill='#F0544A'/></g></svg>"
 FAVICON_TAG = ('<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
                + FAVICON_SVG.replace("#", "%23").replace("<", "%3C").replace(">", "%3E") + '">')
 
