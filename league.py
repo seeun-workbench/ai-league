@@ -996,6 +996,29 @@ def add_favicon(page):
     return page.replace("</title>", "</title>" + FAVICON_TAG, 1)
 
 
+# 홈 화면에 추가했을 때 앱처럼(주소창 없이 전체 화면, 아이콘과 이름) 보이게 하는 설정.
+# 아이콘 PNG(docs/icon-180, 192, 512)와 docs/manifest.webmanifest는 고정 파일이에요.
+# 날짜별 페이지는 docs/days/ 안에 있어서 경로 앞에 ../를 붙여요.
+APP_MARK = "<!--appmeta-->"
+
+
+def app_meta(pre):
+    return (f'<link rel="manifest" href="{pre}manifest.webmanifest">'
+            f'<link rel="apple-touch-icon" href="{pre}icon-180.png">'
+            '<meta name="apple-mobile-web-app-capable" content="yes">'
+            '<meta name="mobile-web-app-capable" content="yes">'
+            '<meta name="apple-mobile-web-app-title" content="AI 리그">'
+            '<meta name="apple-mobile-web-app-status-bar-style" content="default">'
+            '<meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)">'
+            '<meta name="theme-color" content="#1A1916" media="(prefers-color-scheme: dark)">')
+
+
+def add_app_meta(page, pre="../"):
+    if 'rel="manifest"' in page:
+        return page
+    return page.replace("</title>", "</title>" + app_meta(pre), 1)
+
+
 def upgrade_page(page, day):
     """예전 형식으로 저장된 날짜별 페이지를 지금 형식(날짜 표기, 날짜 이동 줄)으로 한 번만 맞춰요."""
     if 'id="daynav"' in page:
@@ -1174,7 +1197,7 @@ def render(st, data=None):
 
     html = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="light dark"><title>AI 투자 리그</title>{FAVICON_TAG}
+<meta name="color-scheme" content="light dark"><title>AI 투자 리그</title>{FAVICON_TAG}{APP_MARK}
 <style>
 :root{{--bg:#F7F6F2;--card:#FFFFFF;--ink:#23221F;--sub:#55534C;--muted:#8C897F;--line:#E6E3DA;--up:#C2352B;--down:#2D5FA8;--bench:#55534C}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#1A1916;--card:#22211D;--ink:#EEEBE3;--sub:#C2BEB3;--muted:#8B877D;--line:#34322D;--up:#F07C70;--down:#8DB4EC;--bench:#C2BEB3}}}}
@@ -1225,16 +1248,16 @@ footer{{margin-top:36px;padding-top:12px;border-top:3px solid var(--ink);font-si
     days_dir = PAGE_PATH.parent / "days"
     days_dir.mkdir(exist_ok=True)
     live = PAGE_PATH.name == "index.html"      # dry-run은 날짜별 기록을 건드리지 않아요
-    PAGE_PATH.write_text(html.replace(NAV_MARK, nav_html(d, False) if live else "", 1))
+    PAGE_PATH.write_text(html.replace(NAV_MARK, nav_html(d, False) if live else "", 1).replace(APP_MARK, app_meta(""), 1))
     if not live:
         return
     if d != "-":                               # 같은 날 다시 그리면 최신으로 갱신
         (days_dir / f"{d}.html").write_text(
-            html.replace(NAV_MARK, nav_html(d, True), 1)
+            html.replace(NAV_MARK, nav_html(d, True), 1).replace(APP_MARK, app_meta("../"), 1)
                 .replace("<title>AI 투자 리그</title>", f"<title>AI 투자 리그 {kday(d)}</title>", 1))
     for f in days_dir.glob("????-??-??.html"):
         old = f.read_text()
-        new = add_favicon(upgrade_page(old, f.stem))
+        new = add_app_meta(add_favicon(upgrade_page(old, f.stem)))
         if new != old:
             f.write_text(new)
     past = sorted((f.stem for f in days_dir.glob("????-??-??.html")), reverse=True)
