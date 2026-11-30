@@ -453,7 +453,12 @@ def _last_close(data, t, d):
 
 def rebalance(p, targets: dict[str, float], data, d, us_date=None):
     """목표 비중(%)대로 맞춘다. 한국 종목은 오늘 한국장 시가, 미국 종목은 주문 뒤 처음 열린 미국장 시가(원화 환산).
-    체결 가격이 없는 종목(미국 휴장 등)은 이번에는 건드리지 않는다. 매도 먼저, 그다음 매수."""
+    체결 가격이 없는 종목(미국 휴장 등)은 이번에는 건드리지 않는다. 매도 먼저, 그다음 매수.
+    비중을 주식 수로 바꿀 때는 가장 가까운 정수로 반올림한다(한 종목 최대 비중은 넘지 않게).
+    예전에는 소수점을 버려서, 한 주가 비싼 종목(일라이릴리 한 주가 자산의 약 19%)은 목표를 경계 바로 밑으로 적으면
+    한 주씩 깎였다(11/26 한바이오: 릴리 36.4%가 한 주로, 코스트코 14.2%가 0주로).
+    돌려주는 값: 이번에 체결된 거래 목록과, 비중을 적었지만 0주가 된 종목 목록(다음 판단 때 보여 준다)."""
+    fills, zero = [], []
     prices, native, when = {}, {}, {}
     for t in set(targets) | set(p["positions"]):
         if is_us(t):
@@ -468,7 +473,13 @@ def rebalance(p, targets: dict[str, float], data, d, us_date=None):
     want = {}
     for t, w in targets.items():
         if prices.get(t):
-            want[t] = int(eq * w / 100 // (prices[t] * (1 + buy_fee(t))))
+            per = prices[t] * (1 + buy_fee(t))
+            n = int(eq * w / 100 / per + 0.5)
+            if n * per > eq * MAX_WEIGHT / 100:
+                n = int(eq * MAX_WEIGHT / 100 // per)
+            want[t] = n
+            if n == 0 and w > 0:
+                zero.append(t)
     # 매도
     for t, sh in list(p["positions"].items()):
         price = prices.get(t)
@@ -480,6 +491,7 @@ def rebalance(p, targets: dict[str, float], data, d, us_date=None):
             pnl = (price / p["cost"].get(t, price) - 1) * 100
             p["trades"].append({"date": when[t].isoformat(), "side": "매도", "ticker": t,
                                 "shares": diff, "price": native[t], "pnl": round(pnl, 2)})
+            fills.append(p["trades"][-1])
             p["positions"][t] = sh - diff
             if p["positions"][t] == 0:
                 del p["positions"][t]
@@ -500,7 +512,9 @@ def rebalance(p, targets: dict[str, float], data, d, us_date=None):
         p["positions"][t] = cur + diff
         p["trades"].append({"date": when[t].isoformat(), "side": "매수", "ticker": t,
                             "shares": diff, "price": native[t]})
+        fills.append(p["trades"][-1])
     p["trades"] = p["trades"][-200:]
+    return fills, zero
 
 
 def clean_targets(raw) -> dict[str, float]:
@@ -555,7 +569,30 @@ def holdings_text(p, stats):
     return "\n".join(lines)
 
 
-def build_prompt(pid, p, table, stats, d, equity, news=None):  # news = 내 조사 노트
+def fills_text(fills, zero):
+    """지난 주문이 실제로 어떻게 체결됐는지. 일기에 적은 주문과 계좌가 다를 때 이유를 알 수 있게."""
+    if fills is None:
+        return None
+    lines = []
+    for f in fills:
+        unit = f"${f['price']:,.2f}" if is_us(f["ticker"]) else f"{f['price']:,.0f}원"
+        lines.append(f"- {f['date']} {UNIVERSE.get(f['ticker'], f['ticker'])} {f['shares']}주 {f['side']} ({unit})")
+    for t in zero:
+        lines.append(f"- {UNIVERSE.get(t, t)}: 비중을 적었지만 한 주 값에 비해 너무 작아 0주가 되어 사지 않음")
+    return "\n".join(lines) or "- 체결 없음(주문을 내지 않았거나 이미 목표대로라서)"
+
+
+def share_text(stats, equity):
+    """한 주 값이 자산에서 차지하는 비중. 비싼 종목은 비중을 이 단위로 생각해야 원하는 주식 수가 된다."""
+    rows = []
+    for t, s in stats.items():
+        w = (s.get("close_krw") or 0) / equity * 100 if equity else 0
+        if w >= 2:
+            rows.append(f"{UNIVERSE[t]} {w:.1f}%")
+    return ", ".join(rows) or None
+
+
+def build_prompt(pid, p, table, stats, d, equity, news=None, fills=None):  # news = 내 조사 노트, fills = (체결, 0주 종목)
     recent = "\n".join(f"- {j['date']}: {j['diary']}" for j in p["journal"][-3:]) or "- 없음"
     ret = (equity / START_CASH - 1) * 100
     parts = [
@@ -563,9 +600,19 @@ def build_prompt(pid, p, table, stats, d, equity, news=None):  # news = 내 조�
         f"규칙: 아래 한국 {len(UNIVERSE_KR)}개, 미국 {len(UNIVERSE_US)}개 종목만 거래 가능. 한 종목 최대 {MAX_WEIGHT:.0f}%. "
         "비중은 한국과 미국을 합친 전체 자산 기준이고, 미국 종목은 원화를 달러로 바꿔 산다(환율 변동도 수익률에 반영). "
         "한국 종목은 내일 한국장 시가, 미국 종목은 오늘 밤 미국장 시가에 체결된다. "
+        "비중은 체결 가격으로 주식 수로 바뀌고, 가장 가까운 정수 주로 반올림된다. 원하는 주식 수가 있으면 "
+        "'한 주 비중 x 주식 수'로 비중을 적는다. "
         "한국 종목은 팔 때 약 0.2%, 미국 종목은 사고팔 때 각각 약 0.1% 비용이 든다. 다른 참가자보다 수익률이 높아야 한다.",
         f"\n[내 상태]\n총자산 {equity:,.0f}원 (시작 대비 {ret:+.2f}%), 현금 {p['cash']:,.0f}원\n"
         + holdings_text(p, stats),
+    ]
+    done = fills_text(*fills) if fills else None
+    if done:
+        parts.append(f"\n[지난 주문 체결 결과]\n{done}")
+    one = share_text(stats, equity)
+    if one:
+        parts.append(f"\n[한 주 값이 내 자산에서 차지하는 비중, 2% 이상만]\n{one}")
+    parts += [
         f"\n[최근 내 일기]\n{recent}",
         f"\n[오늘 시세]\n{table}",
     ]
@@ -657,14 +704,20 @@ def research(client, usage, d, model, pid):
              "변수 이름이나 코드 같은 프로그램 용어도 쓰지 마."}]
     tools = [{"type": "web_search_20250305", "name": "web_search", "max_uses": month_setting(d, "search_max", SEARCH_MAX),
               "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}]
-    resp, parts = None, []
+    # max_tokens는 API 호출마다 꼭 정해야 하는 출력 길이 상한이에요. 실제로 쓴 만큼만 돈이 나가요.
+    # 처음 2,500에서 10/16에 8,000으로 올렸는데, 검색 사이사이 쓰는 글까지 이 한도에 들어가서
+    # 11/30에는 7명의 노트가 비거나 끊겼어요(Fable, Haiku, 김버핏, 정반도는 통째로 빔). 그래서 16,000으로 올려요.
+    resp, parts, best = None, [], ""
     for _ in range(4):
-        resp = call_claude(client, usage, d, model, max_tokens=8000,
+        resp = call_claude(client, usage, d, model, max_tokens=16000,
                            system=PLAYERS[pid]["persona"], tools=tools, messages=msgs)
         # 검색 전 "찾아볼게요" 같은 말은 버리고, 마지막 검색 결과 뒤에 나온 정리만 모은다
         chunk = []
         for b in resp.content:
             if b.type == "web_search_tool_result":
+                seg = "".join(chunk).strip()
+                if len(seg) > len(best):
+                    best = seg                    # 검색 사이에 써 둔 정리 중 가장 긴 것(최후의 대비책)
                 chunk, parts = [], []
             elif b.type == "text":
                 chunk.append(b.text)
@@ -675,31 +728,41 @@ def research(client, usage, d, model, pid):
     text = "".join(parts).strip()
     if resp.stop_reason == "max_tokens":
         # 길이 제한에 걸리면 노트가 중간에 끊기거나 통째로 비어요. 지금까지 찾은 것만으로 한 번 더 짧게 정리시켜요.
+        # 11/30에는 이 단계에서 모델이 또 검색하려 하거나 끝을 못 맺어 빈 노트가 남았어요.
+        # 그래서 검색을 아예 못 하게(tool_choice none) 하고, 끝을 못 맺어도 정리된 만큼은 써요.
+        redo = ""
         try:
             keep = [b for b in resp.content if b.type != "text"]
             while keep and keep[-1].type == "server_tool_use":   # 결과 없이 끊긴 검색 요청은 뺀다
                 keep.pop()
             if keep:
-                again = call_claude(client, usage, d, model, max_tokens=3000, system=PLAYERS[pid]["persona"], tools=tools,
-                                    messages=msgs + [{"role": "assistant", "content": keep},
-                                                     {"role": "user", "content": "길이 제한에 걸렸어. 새로 검색하지 말고 "
-                                                      "지금까지 찾은 내용만 같은 형식으로 12줄 이내로 처음부터 다시 정리해줘."}])
+                kw = dict(max_tokens=4000, system=PLAYERS[pid]["persona"], tools=tools,
+                          messages=msgs + [{"role": "assistant", "content": keep},
+                                           {"role": "user", "content": "길이 제한에 걸렸어. 새로 검색하지 말고 "
+                                            "지금까지 찾은 내용만 같은 형식으로 12줄 이내로 처음부터 다시 정리해줘."}])
+                try:
+                    again = call_claude(client, usage, d, model, tool_choice={"type": "none"}, **kw)
+                except Exception as e:   # tool_choice none을 받지 않는 모델이면 예전 방식으로
+                    print("조사 노트 다시 정리(tool_choice none) 실패, 예전 방식으로:", e)
+                    again = call_claude(client, usage, d, model, **kw)
                 redo = "".join(b.text for b in again.content if b.type == "text").strip()
                 if redo and again.stop_reason == "end_turn":
                     return redo
+                print(f"{pid} 조사 노트 다시 정리가 끝을 못 맺음: stop_reason={again.stop_reason}, {len(redo)}자")
         except Exception as e:  # 다시 정리가 안 되면 끊긴 노트를 그대로 쓴다
             print("조사 노트 다시 정리 실패:", e)
+        text = max([text, redo] + ([best] if len(best) > 200 else []), key=len)   # 짧은 "찾아볼게요"는 쓰지 않음
         text += "\n(길이 제한으로 여기까지)"
     return text or "조사 결과 없음"
 
 
-def decide_llm(client, usage, d, model, pid, p, table, stats, equity, news=None):
+def decide_llm(client, usage, d, model, pid, p, table, stats, equity, news=None, fills=None):
     # 일부 모델(Fable 등)은 도구 강제 지정(tool_choice tool/any)을 지원하지 않아 auto로 두고,
     # 도구를 안 쓰고 끝나면 한 번 더 요청한다.
     system = (PLAYERS[pid]["persona"]
               + " 답할 때는 반드시 submit_orders 도구를 정확히 한 번 호출해서 결정을 제출한다."
               " 일기와 근거에서 단어를 가운뎃점(·)으로 잇지 말고 쉼표를 쓴다.")
-    msgs = [{"role": "user", "content": build_prompt(pid, p, table, stats, d, equity, news)}]
+    msgs = [{"role": "user", "content": build_prompt(pid, p, table, stats, d, equity, news, fills)}]
     for _ in range(2):
         resp = call_claude(client, usage, d, model, max_tokens=4000, system=system,
                            tools=[SUBMIT_TOOL], messages=msgs)
@@ -766,9 +829,10 @@ def run_day(st, data, d, client=None, dry=False):
     # 1) 지난번 주문 체결 (한국은 오늘 시가, 미국은 주문 뒤 처음 열린 미국장 시가)
     prev = date.fromisoformat(st["last_date"]) if st["last_date"] else None
     us_date = us_exec_date(data, prev, d)
+    fills = {}
     for pid, p in st["players"].items():
         if p["pending"] is not None:
-            rebalance(p, p["pending"], data, d, us_date)
+            fills[pid] = rebalance(p, p["pending"], data, d, us_date)
             p["pending"] = None
     b = st["bench"]
     if b["shares"] == 0 and px(data, BENCH, d, "Open"):
@@ -816,7 +880,7 @@ def run_day(st, data, d, client=None, dry=False):
                 if do_research:
                     rmodel = fixed or PLAYERS[pid].get("research_model") or month_setting(d, "research_model", RESEARCH_MODEL)
                     note = research(client, usage, d, rmodel, pid)
-                dec = decide_llm(client, usage, d, model, pid, p, table, stats, eq, note)
+                dec = decide_llm(client, usage, d, model, pid, p, table, stats, eq, note, fills.get(pid))
             except Exception as e:  # 한 선수 오류로 리그 전체가 멈추지 않게
                 print(f"{pid} 오류:", e)
                 dec = {"keep_current": True, "targets": [], "reason": f"오류로 유지: {e}"[:200],
@@ -913,6 +977,23 @@ def nav_html(day, snapshot):
     pre, base, home = ("../", "", "../index.html") if snapshot else ("", "days/", "index.html")
     return (f'<nav class="daynav" id="daynav" data-day="{day}" data-base="{base}" data-home="{home}">'
             f'<noscript><a href="{home}">최신 기록</a></noscript></nav><script src="{pre}days.js" defer></script>')
+
+
+# 사이트 아이콘(파비콘). 파일을 따로 두면 날짜별 페이지(docs/days/)에서 경로가 달라져서 페이지 안에 넣어요.
+# 짙은 바탕에 오르내리다 올라가는 수익률 선, 끝에 점 하나. 라이트, 다크 탭 모두에서 보이게 바탕을 칠했어요.
+FAVICON_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+               "<rect width='32' height='32' rx='7' fill='#23221F'/>"
+               "<path d='M6 22.5 12 16l4.5 3.5L25 9' fill='none' stroke='#F07C70' stroke-width='3.2' "
+               "stroke-linecap='round' stroke-linejoin='round'/>"
+               "<circle cx='25' cy='9' r='2.6' fill='#F7F6F2'/></svg>")
+FAVICON_TAG = ('<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
+               + FAVICON_SVG.replace("#", "%23").replace("<", "%3C").replace(">", "%3E") + '">')
+
+
+def add_favicon(page):
+    if 'rel="icon"' in page:
+        return page
+    return page.replace("</title>", "</title>" + FAVICON_TAG, 1)
 
 
 def upgrade_page(page, day):
@@ -1093,7 +1174,7 @@ def render(st, data=None):
 
     html = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="light dark"><title>AI 투자 리그</title>
+<meta name="color-scheme" content="light dark"><title>AI 투자 리그</title>{FAVICON_TAG}
 <style>
 :root{{--bg:#F7F6F2;--card:#FFFFFF;--ink:#23221F;--sub:#55534C;--muted:#8C897F;--line:#E6E3DA;--up:#C2352B;--down:#2D5FA8;--bench:#55534C}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#1A1916;--card:#22211D;--ink:#EEEBE3;--sub:#C2BEB3;--muted:#8B877D;--line:#34322D;--up:#F07C70;--down:#8DB4EC;--bench:#C2BEB3}}}}
@@ -1153,7 +1234,7 @@ footer{{margin-top:36px;padding-top:12px;border-top:3px solid var(--ink);font-si
                 .replace("<title>AI 투자 리그</title>", f"<title>AI 투자 리그 {kday(d)}</title>", 1))
     for f in days_dir.glob("????-??-??.html"):
         old = f.read_text()
-        new = upgrade_page(old, f.stem)
+        new = add_favicon(upgrade_page(old, f.stem))
         if new != old:
             f.write_text(new)
     past = sorted((f.stem for f in days_dir.glob("????-??-??.html")), reverse=True)
