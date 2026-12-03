@@ -1,0 +1,32 @@
+name: 관심 종목 시세 받기 (일회성)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "oneoff/corr/fetch.py"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: 시세 받기
+        run: python oneoff/corr/fetch.py
+      - name: 결과 저장
+        if: always()
+        run: |
+          git config user.name "league-bot"
+          git config user.email "league-bot@users.noreply.github.com"
+          git add oneoff/corr/out || true
+          git diff --cached --quiet || git commit -m "관심 종목 1년 시세 $(TZ=Asia/Seoul date +%F)"
+          for i in 1 2 3; do git pull --rebase -q origin main && git push -q && break; sleep 5; done
