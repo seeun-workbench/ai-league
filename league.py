@@ -56,17 +56,29 @@ CREDIT_WINDOWS = [
     # 실제 남은 크레딧(약 50달러)에 맞춰 예산을 85달러로(11/9까지 쓴 35달러 + 50달러).
     {"id": "promo-1118", "start": "2026-10-18", "end": "2026-11-17", "budget": 85.0,
      "research_model": "claude-opus-5-5", "search_max": 8},
+    # 12/18 09:00(KST) 만료 Max 월 크레딧: 12/4 잔액 17.68달러. 여유를 두고 16달러를 12/17까지 나눠 쓴다.
+    # 이 구간에서는 모델 대결 선수도 조사를 쉬고 판단만 자기 모델로 한다(안 그러면 사나흘 만에 바닥남).
+    {"id": "max-1218-tail", "start": "2026-12-04", "end": "2026-12-17", "budget": 16.0,
+     "research_model": "claude-sonnet-5-5", "search_max": 4, "battle_research": False},
 ]
+
+# Max 플랜 월 API 크레딧은 결제 주기마다 들어오고 주기 끝에 사라진다(이월 없음).
+# 이 계정은 18일 오전 9시(KST)에 만료되므로, 기본 모드 예산 기간을 18일~다음 달 17일로 잡는다.
+CYCLE_START_DAY = int(os.environ.get("LEAGUE_CYCLE_START_DAY", "18"))
 
 
 def window_for(d):
     for w in CREDIT_WINDOWS:
         if w["start"] <= d.isoformat() <= w["end"]:
             return w
-    # 정해둔 크레딧 구간 밖: 월 100달러 기본 모드(그달 1일~말일). 크레딧이 없으면 호출이 실패하고 보유만 유지한다.
-    first = d.replace(day=1)
-    last = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
-    return {"id": d.strftime("%Y-%m"), "start": first.isoformat(), "end": last.isoformat(),
+    # 정해둔 크레딧 구간 밖: 월 100달러 기본 모드. 기간은 크레딧 주기에 맞춰 CYCLE_START_DAY일~다음 달 그 전날.
+    # 크레딧이 없으면 호출이 실패하고 보유만 유지한다.
+    if d.day >= CYCLE_START_DAY:
+        first = d.replace(day=CYCLE_START_DAY)
+    else:
+        first = (d.replace(day=1) - timedelta(days=1)).replace(day=CYCLE_START_DAY)
+    last = (first + timedelta(days=32)).replace(day=CYCLE_START_DAY) - timedelta(days=1)
+    return {"id": "cycle-" + first.isoformat(), "start": first.isoformat(), "end": last.isoformat(),
             "budget": MONTHLY_BUDGET, "research_model": RESEARCH_MODEL, "search_max": SEARCH_MAX}
 
 
@@ -866,7 +878,7 @@ def run_day(st, data, d, client=None, dry=False):
         model, do_research = (None, False) if dry else pick_model(usage, d)
         fixed = PLAYERS[pid].get("model")
         if fixed and model is not None:          # 모델 대결 선수: 예산이 남아 있으면 항상 자기 모델로 조사와 판단
-            model, do_research = fixed, True
+            model, do_research = fixed, month_setting(d, "battle_research", True)
         note = None
         if kind == "random":
             dec = decide_monkey(p, d)
