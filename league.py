@@ -665,7 +665,7 @@ def pick_model(usage, d):
     return FALLBACK_MODEL, False                # 거의 없으면 조사 생략
 
 
-def call_claude(client, usage, d, model, **kw):
+def call_claude(client, usage, d, model, stage=None, pid=None, **kw):
     resp = client.messages.create(model=model, **kw)
     it, ot = resp.usage.input_tokens, resp.usage.output_tokens
     usage["input_tokens"] += it
@@ -680,6 +680,15 @@ def call_claude(client, usage, d, model, **kw):
     usage["cost_usd"] += cost
     key = spend_key(d)
     usage["by_month"][key] = usage["by_month"].get(key, 0.0) + cost
+    # 어디에 썼는지 나눠 적는다(2026-12-05부터). 선수가 하는 일은 그대로이고 기록만 늘어난다.
+    # usage["daily"][날짜] = {"research": 조사, "decide": 판단, "searches": 웹 검색 수, "players": {선수: 금액}}
+    day = usage.setdefault("daily", {}).setdefault(d.isoformat(), {"research": 0.0, "decide": 0.0,
+                                                                   "searches": 0, "players": {}})
+    st_key = stage if stage in ("research", "decide") else "decide"
+    day[st_key] = round(day[st_key] + cost, 6)
+    day["searches"] += searches
+    if pid:
+        day["players"][pid] = round(day["players"].get(pid, 0.0) + cost, 6)
     return resp
 
 
@@ -721,7 +730,7 @@ def research(client, usage, d, model, pid):
     # 11/30에는 7명의 노트가 비거나 끊겼어요(Fable, Haiku, 김버핏, 정반도는 통째로 빔). 그래서 16,000으로 올려요.
     resp, parts, best = None, [], ""
     for _ in range(4):
-        resp = call_claude(client, usage, d, model, max_tokens=16000,
+        resp = call_claude(client, usage, d, model, stage="research", pid=pid, max_tokens=16000,
                            system=PLAYERS[pid]["persona"], tools=tools, messages=msgs)
         # 검색 전 "찾아볼게요" 같은 말은 버리고, 마지막 검색 결과 뒤에 나온 정리만 모은다
         chunk = []
@@ -753,10 +762,11 @@ def research(client, usage, d, model, pid):
                                            {"role": "user", "content": "길이 제한에 걸렸어. 새로 검색하지 말고 "
                                             "지금까지 찾은 내용만 같은 형식으로 12줄 이내로 처음부터 다시 정리해줘."}])
                 try:
-                    again = call_claude(client, usage, d, model, tool_choice={"type": "none"}, **kw)
+                    again = call_claude(client, usage, d, model, stage="research", pid=pid,
+                                        tool_choice={"type": "none"}, **kw)
                 except Exception as e:   # tool_choice none을 받지 않는 모델이면 예전 방식으로
                     print("조사 노트 다시 정리(tool_choice none) 실패, 예전 방식으로:", e)
-                    again = call_claude(client, usage, d, model, **kw)
+                    again = call_claude(client, usage, d, model, stage="research", pid=pid, **kw)
                 redo = "".join(b.text for b in again.content if b.type == "text").strip()
                 if redo and again.stop_reason == "end_turn":
                     return redo
@@ -776,7 +786,7 @@ def decide_llm(client, usage, d, model, pid, p, table, stats, equity, news=None,
               " 일기와 근거에서 단어를 가운뎃점(·)으로 잇지 말고 쉼표를 쓴다.")
     msgs = [{"role": "user", "content": build_prompt(pid, p, table, stats, d, equity, news, fills)}]
     for _ in range(2):
-        resp = call_claude(client, usage, d, model, max_tokens=4000, system=system,
+        resp = call_claude(client, usage, d, model, stage="decide", pid=pid, max_tokens=4000, system=system,
                            tools=[SUBMIT_TOOL], messages=msgs)
         for b in resp.content:
             if b.type == "tool_use" and b.name == "submit_orders":
