@@ -1362,8 +1362,10 @@ def main():
         if last != today and not late:
             print(f"오늘({today})은 휴장일이거나 시세가 아직 없어요. 마지막 거래일 {last}")
             return
-        if st["last_date"] == last.isoformat():
-            print("오늘 이미 실행했어요.")
+        # 시세에서 최근 거래일이 빠져 오면 last가 이미 처리한 날보다 과거로 잡힌다(12/5 새벽에 12/3을 다시 처리함).
+        # 그래서 같은 날뿐 아니라 더 과거인 날도 막는다.
+        if st["last_date"] and last.isoformat() <= st["last_date"]:
+            print(f"이미 실행했어요. 마지막 처리 {st['last_date']}, 시세의 마지막 거래일 {last}")
             return
 
     import anthropic
