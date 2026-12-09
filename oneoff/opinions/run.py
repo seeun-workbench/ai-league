@@ -38,13 +38,13 @@ for pid in PIDS:
     if spent >= CAP_USD:
         lines += [f"## {L.PLAYERS[pid]['name']}", "", "(비용 상한에 걸려 건너뜀)", ""]
         continue
-    resp = client.messages.create(model=MODEL, max_tokens=800, system=L.PLAYERS[pid]["persona"],
+    resp = client.messages.create(model=MODEL, max_tokens=4000, system=L.PLAYERS[pid]["persona"],
                                   messages=[{"role": "user", "content": FACTS + "\n" + ASK}])
     u = resp.usage
     spent += u.input_tokens / 1e6 * PRICE["in"] + u.output_tokens / 1e6 * PRICE["out"]
     text = "".join(b.text for b in resp.content if b.type == "text").strip().replace("·", ", ")
     lines += [f"## {L.PLAYERS[pid]['name']}", "", text, ""]
-    print(pid, round(spent, 4))
+    print(pid, resp.stop_reason, [b.type for b in resp.content], u.output_tokens, round(spent, 4))
 lines += [f"추정 사용액: {spent:.3f}달러"]
 (out / "opinions.md").write_text("\n".join(lines), encoding="utf-8")
 print("total", round(spent, 4))
